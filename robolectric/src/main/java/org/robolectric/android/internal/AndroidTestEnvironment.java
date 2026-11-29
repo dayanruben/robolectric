@@ -37,6 +37,7 @@ import android.os.Looper;
 import android.os.Process;
 import android.provider.FontsContract;
 import android.provider.MediaStore;
+import android.security.keystore2.AndroidKeyStoreProvider;
 import android.util.DisplayMetrics;
 import androidx.test.platform.app.InstrumentationRegistry;
 import com.android.internal.os.ApplicationSharedMemory;
@@ -263,6 +264,19 @@ public class AndroidTestEnvironment implements TestEnvironment {
       Security.addProvider(bouncyCastleProvider());
     }
 
+    // Like Android, install the AndroidKeyStore provider, which Robolectric backs with a software
+    // keystore2 daemon. Setting robolectric.enableAndroidKeyStore to false leaves the providers as
+    // they are, neither installing nor removing any.
+    if (Boolean.parseBoolean(System.getProperty("robolectric.enableAndroidKeyStore", "true"))) {
+      Security.removeProvider("AndroidKeyStore");
+      Security.removeProvider("AndroidKeyStoreBCWorkaround");
+      if (apiLevel >= S) {
+        AndroidKeyStoreProvider.install();
+        Security.getProvider("AndroidKeyStore")
+            .put("KeyStore.AndroidKeyStore", AndroidKeyStoreSpiOnJvm.class.getName());
+      }
+    }
+
     android.content.res.Configuration androidConfiguration =
         new android.content.res.Configuration();
     DisplayMetrics displayMetrics = new DisplayMetrics();
@@ -317,7 +331,16 @@ public class AndroidTestEnvironment implements TestEnvironment {
     }
   }
 
+  /**
+   * Lets Bouncy Castle read version 1 BKS key stores, which Android's platform provider reads and
+   * apps still ship as trust stores, but desktop Bouncy Castle rejects unless this is set.
+   */
+  @VisibleForTesting static final String BKS_ENABLE_V1 = "org.bouncycastle.bks.enable_v1";
+
   private static FutureTask<BouncyCastleProvider> startBouncyCastleProvider() {
+    if (System.getProperty(BKS_ENABLE_V1) == null) {
+      System.setProperty(BKS_ENABLE_V1, "true");
+    }
     FutureTask<BouncyCastleProvider> task = new FutureTask<>(BouncyCastleProvider::new);
     Thread thread = new Thread(task, "Robolectric BouncyCastleProvider initializer");
     thread.setDaemon(true);
@@ -563,7 +586,12 @@ public class AndroidTestEnvironment implements TestEnvironment {
     } else {
       parsedPackage = new Package("org.robolectric.default");
     }
-    if (parsedPackage != null && parsedPackage.applicationInfo != null) {
+    // An AndroidManifest made from an APK alone, as the simulator makes one, has no manifest file
+    // to read these from, and would replace what PackageParser read from the APK with defaults.
+    // Without an APK, the manifest's values are all there is.
+    if (parsedPackage != null
+        && parsedPackage.applicationInfo != null
+        && (packageFile == null || appManifest.getAndroidManifestFile() != null)) {
       parsedPackage.applicationInfo.targetSdkVersion = appManifest.getTargetSdkVersion();
       if (RuntimeEnvironment.getApiLevel() >= P) {
         parsedPackage.applicationInfo.appComponentFactory = appManifest.getAppComponentFactory();
