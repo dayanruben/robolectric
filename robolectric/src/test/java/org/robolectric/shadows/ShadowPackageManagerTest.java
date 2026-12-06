@@ -116,6 +116,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4;
 import com.google.common.collect.ImmutableList;
 import java.io.ByteArrayInputStream;
 import java.io.File;
+import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Iterator;
@@ -1297,6 +1298,116 @@ public class ShadowPackageManagerTest {
     assertThat(info).isNotNull();
     assertThat(info.packageName).isEqualTo(TEST_PACKAGE_NAME);
     assertThat(packageManager.getApplicationLabel(info).toString()).isEqualTo(TEST_PACKAGE_LABEL);
+  }
+
+  @Test
+  public void getApplicationInfoAsUser_thisApplication_reflectsInstalledPackage() throws Exception {
+    ApplicationInfo installedInfo =
+        shadowOf(packageManager)
+            .getInternalMutablePackageInfo(context.getPackageName())
+            .applicationInfo;
+    installedInfo.descriptionRes = 1234;
+
+    ApplicationInfo info =
+        packageManager.getApplicationInfoAsUser(context.getPackageName(), 0, /* userId= */ 0);
+
+    assertThat(info.packageName).isEqualTo(context.getPackageName());
+    assertThat(info.descriptionRes).isEqualTo(1234);
+  }
+
+  @Test
+  @Config(minSdk = TIRAMISU)
+  public void
+      getApplicationInfoAsUser_thisApplication_reflectsInstalledPackage_withApplicationInfoFlags()
+          throws Exception {
+    ApplicationInfo installedInfo =
+        shadowOf(packageManager)
+            .getInternalMutablePackageInfo(context.getPackageName())
+            .applicationInfo;
+    installedInfo.descriptionRes = 1234;
+
+    ApplicationInfo info =
+        packageManager.getApplicationInfoAsUser(
+            context.getPackageName(), ApplicationInfoFlags.of(0), /* userId= */ 0);
+
+    assertThat(info.packageName).isEqualTo(context.getPackageName());
+    assertThat(info.descriptionRes).isEqualTo(1234);
+  }
+
+  @Test
+  public void getApplicationInfoAsUser_uninstalledApplication_dontIncludeUninstalled() {
+    shadowOf(packageManager).deletePackage(context.getPackageName());
+
+    assertThrows(
+        PackageManager.NameNotFoundException.class,
+        () ->
+            packageManager.getApplicationInfoAsUser(context.getPackageName(), 0, /* userId= */ 0));
+  }
+
+  @Test
+  @Config(minSdk = TIRAMISU)
+  public void
+      getApplicationInfoAsUser_uninstalledApplication_dontIncludeUninstalled_withApplicationInfoFlags() {
+    shadowOf(packageManager).deletePackage(context.getPackageName());
+
+    assertThrows(
+        PackageManager.NameNotFoundException.class,
+        () ->
+            packageManager.getApplicationInfoAsUser(
+                context.getPackageName(), ApplicationInfoFlags.of(0), /* userId= */ 0));
+  }
+
+  @Test
+  public void getApplicationInfoAsUser_otherApplication() throws Exception {
+    PackageInfo packageInfo = new PackageInfo();
+    packageInfo.packageName = TEST_PACKAGE_NAME;
+    packageInfo.applicationInfo = new ApplicationInfo();
+    packageInfo.applicationInfo.packageName = TEST_PACKAGE_NAME;
+    packageInfo.applicationInfo.name = TEST_PACKAGE_LABEL;
+    shadowOf(packageManager).installPackage(packageInfo);
+
+    ApplicationInfo info =
+        packageManager.getApplicationInfoAsUser(TEST_PACKAGE_NAME, 0, /* userId= */ 0);
+
+    assertThat(info.packageName).isEqualTo(TEST_PACKAGE_NAME);
+    assertThat(packageManager.getApplicationLabel(info).toString()).isEqualTo(TEST_PACKAGE_LABEL);
+  }
+
+  @Test
+  @Config(minSdk = TIRAMISU)
+  public void getApplicationInfoAsUser_otherApplication_withApplicationInfoFlags()
+      throws Exception {
+    PackageInfo packageInfo = new PackageInfo();
+    packageInfo.packageName = TEST_PACKAGE_NAME;
+    packageInfo.applicationInfo = new ApplicationInfo();
+    packageInfo.applicationInfo.packageName = TEST_PACKAGE_NAME;
+    packageInfo.applicationInfo.name = TEST_PACKAGE_LABEL;
+    shadowOf(packageManager).installPackage(packageInfo);
+
+    ApplicationInfo info =
+        packageManager.getApplicationInfoAsUser(
+            TEST_PACKAGE_NAME, ApplicationInfoFlags.of(0), /* userId= */ 0);
+
+    assertThat(info.packageName).isEqualTo(TEST_PACKAGE_NAME);
+    assertThat(packageManager.getApplicationLabel(info).toString()).isEqualTo(TEST_PACKAGE_LABEL);
+  }
+
+  @Test
+  public void getApplicationInfoAsUser_whenUnknown_shouldThrowNameNotFoundException() {
+    assertThrows(
+        PackageManager.NameNotFoundException.class,
+        () -> packageManager.getApplicationInfoAsUser("unknown_package", 0, /* userId= */ 0));
+  }
+
+  @Test
+  @Config(minSdk = TIRAMISU)
+  public void
+      getApplicationInfoAsUser_whenUnknown_shouldThrowNameNotFoundException_withApplicationInfoFlags() {
+    assertThrows(
+        PackageManager.NameNotFoundException.class,
+        () ->
+            packageManager.getApplicationInfoAsUser(
+                "unknown_package", ApplicationInfoFlags.of(0), /* userId= */ 0));
   }
 
   @Test
@@ -3363,6 +3474,89 @@ public class ShadowPackageManagerTest {
     assertThat(packageManager.checkSignatures("first.package", "second.package"))
         .isEqualTo(SIGNATURE_UNKNOWN_PACKAGE);
   }
+
+  @Test
+  @Config(minSdk = P)
+  public void hasSigningCertificate_rawCertificate() {
+    shadowOf(packageManager).installPackage(newPackageInfo("first.package", CERT_A));
+
+    assertThat(
+            packageManager.hasSigningCertificate(
+                "first.package", CERT_A.toByteArray(), PackageManager.CERT_INPUT_RAW_X509))
+        .isTrue();
+    assertThat(
+            packageManager.hasSigningCertificate(
+                "first.package", CERT_B.toByteArray(), PackageManager.CERT_INPUT_RAW_X509))
+        .isFalse();
+  }
+
+  @Test
+  @Config(minSdk = P)
+  public void hasSigningCertificate_sha256() throws Exception {
+    shadowOf(packageManager).installPackage(newPackageInfo("first.package", CERT_A));
+    byte[] digest = MessageDigest.getInstance("SHA-256").digest(CERT_A.toByteArray());
+
+    assertThat(
+            packageManager.hasSigningCertificate(
+                "first.package", digest, PackageManager.CERT_INPUT_SHA256))
+        .isTrue();
+    assertThat(
+            packageManager.hasSigningCertificate(
+                "first.package", CERT_A.toByteArray(), PackageManager.CERT_INPUT_SHA256))
+        .isFalse();
+  }
+
+  @Test
+  @Config(minSdk = P)
+  public void hasSigningCertificate_pastCertificate() {
+    PackageInfo packageInfo = newPackageInfo("first.package", CERT_B);
+    shadowOf(packageInfo.signingInfo).setPastSigningCertificates(new Signature[] {CERT_A, CERT_B});
+    shadowOf(packageManager).installPackage(packageInfo);
+
+    assertThat(
+            packageManager.hasSigningCertificate(
+                "first.package", CERT_A.toByteArray(), PackageManager.CERT_INPUT_RAW_X509))
+        .isTrue();
+  }
+
+  @Test
+  @Config(minSdk = P)
+  public void hasSigningCertificate_multipleSigners_isFalse() {
+    shadowOf(packageManager).installPackage(newPackageInfo("first.package", CERT_A, CERT_B));
+
+    assertThat(
+            packageManager.hasSigningCertificate(
+                "first.package", CERT_A.toByteArray(), PackageManager.CERT_INPUT_RAW_X509))
+        .isFalse();
+  }
+
+  @Test
+  @Config(minSdk = P)
+  public void hasSigningCertificate_unknownPackage_isFalse() {
+    assertThat(
+            packageManager.hasSigningCertificate(
+                "first.package", CERT_A.toByteArray(), PackageManager.CERT_INPUT_RAW_X509))
+        .isFalse();
+  }
+
+  @Test
+  @Config(minSdk = P)
+  public void hasSigningCertificate_byUid() {
+    shadowOf(packageManager).installPackage(newPackageInfo("first.package", CERT_A));
+    shadowOf(packageManager).setPackagesForUid(10123, "first.package");
+
+    assertThat(
+            packageManager.hasSigningCertificate(
+                10123, CERT_A.toByteArray(), PackageManager.CERT_INPUT_RAW_X509))
+        .isTrue();
+    assertThat(
+            packageManager.hasSigningCertificate(
+                10124, CERT_A.toByteArray(), PackageManager.CERT_INPUT_RAW_X509))
+        .isFalse();
+  }
+
+  private static final Signature CERT_A = new Signature(new byte[] {1, 2, 3, 4});
+  private static final Signature CERT_B = new Signature(new byte[] {5, 6, 7, 8});
 
   private static PackageInfo newPackageInfo(String packageName, Signature... signatures) {
     PackageInfo firstPackageInfo = new PackageInfo();
