@@ -13,7 +13,7 @@ android-tools-common = "32.5.3"
 androidstubs = "36"
 
 # https://github.com/google/conscrypt/tags
-conscrypt = "2.9.0"
+conscrypt = "2.10.0"
 
 # https://github.com/bcgit/bc-java/tags
 bouncycastle = "1.87"
@@ -34,7 +34,7 @@ error-prone-gradle = "5.2.0"
 kotlin = "2.4.21"
 
 # https://github.com/google/ksp/releases
-ksp = "2.3.15"
+ksp = "2.3.16"
 
 # https://github.com/ZacSweers/kotlin-compile-testing/releases
 kctfork = "0.14.0"
@@ -89,7 +89,7 @@ junit-jupiter = "6.1.3"
 junit5 = "5.14.5"
 
 # https://github.com/google/libphonenumber/releases
-libphonenumber = "9.0.45"
+libphonenumber = "9.0.46"
 
 # https://github.com/mockito/mockito/releases
 mockito = "5.24.0"
@@ -113,8 +113,8 @@ androidx-annotation = "1.11.0"
 androidx-appcompat = "1.8.0"
 androidx-biometric = "1.4.0"
 androidx-constraintlayout = "2.2.2"
-androidx-core = "1.19.1"
-androidx-fragment = "1.9.1"
+androidx-core = "1.20.0"
+androidx-fragment = "1.9.2"
 androidx-window = "1.5.1"
 androidx-room = "2.8.5"
 androidx-recyclerview = "1.4.0"
