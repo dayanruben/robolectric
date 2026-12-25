@@ -1,4 +1,3 @@
-import org.gradle.internal.jvm.Jvm
 import org.robolectric.gradle.AndroidSdk
 
 plugins {
@@ -51,19 +50,15 @@ dependencies {
   api(project(":annotations"))
   api(project(":shadowapi"))
 
+  api(libs.auto.value.annotations)
   compileOnly(libs.findbugs.jsr305)
   api(libs.asm)
   api(libs.asm.util)
   api(libs.guava)
-  api(libs.gson)
   implementation(libs.auto.common)
-
-  val toolsJar: File? = Jvm.current().getToolsJar()
-  toolsJar?.let { implementation(files(it)) }
+  annotationProcessor(libs.auto.value)
 
   testImplementation(libs.junit4)
-  testImplementation(libs.mockito)
-  testImplementation(libs.mockito.subclass)
   testImplementation(libs.compile.testing)
   testImplementation(libs.truth)
 }

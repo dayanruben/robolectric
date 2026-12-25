@@ -3,9 +3,6 @@ package org.robolectric.annotation.processing.validator;
 import static org.robolectric.annotation.processing.validator.ImplementationValidator.METHODS_ALLOWED_TO_BE_PUBLIC;
 
 import com.google.auto.common.MoreElements;
-import com.sun.source.tree.ImportTree;
-import com.sun.source.util.Trees;
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
@@ -22,14 +19,11 @@ import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.Modifier;
 import javax.lang.model.element.TypeElement;
-import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.util.ElementFilter;
-import javax.lang.model.util.Elements;
 import javax.tools.Diagnostic.Kind;
 import org.robolectric.annotation.Filter;
 import org.robolectric.annotation.Implementation;
-import org.robolectric.annotation.processing.DocumentedMethod;
 import org.robolectric.annotation.processing.Helpers;
 import org.robolectric.annotation.processing.RobolectricModel;
 
@@ -42,7 +36,6 @@ public class ImplementsValidator extends Validator {
   public static final String STATIC_INITIALIZER_METHOD_NAME = "__staticInitializer__";
   public static final String CONSTRUCTOR_METHOD_NAME = "__constructor__";
 
-  private final ProcessingEnvironment env;
   private final SdkCheckMode sdkCheckMode;
   static final String RETURN_TYPE_MISMATCH = "robolectric.ShadowReturnTypeMismatch";
 
@@ -58,14 +51,13 @@ public class ImplementsValidator extends Validator {
   }
 
   public ImplementsValidator(
-      RobolectricModel.Builder modelBuilder,
+      RobolectricModel model,
       ProcessingEnvironment env,
       SdkCheckMode sdkCheckMode,
       SdkStore sdkStore,
       boolean allowInDev) {
-    super(modelBuilder, env, IMPLEMENTS_CLASS);
+    super(model, env, IMPLEMENTS_CLASS);
 
-    this.env = env;
     this.sdkCheckMode = sdkCheckMode;
     this.checkKind = sdkCheckMode == SdkCheckMode.WARN ? Kind.WARNING : Kind.ERROR;
     this.sdkStore = sdkStore;
@@ -91,8 +83,6 @@ public class ImplementsValidator extends Validator {
 
   @Override
   public Void visitType(TypeElement shadowType, Element parent) {
-    captureJavadoc(shadowType);
-
     // inner class shadows must be static
     if (shadowType.getEnclosingElement().getKind() == ElementKind.CLASS
         && !shadowType.getModifiers().contains(Modifier.STATIC)) {
@@ -136,62 +126,21 @@ public class ImplementsValidator extends Validator {
         actualType = Helpers.getAnnotationTypeMirrorValue(types.asElement(value));
       }
     }
-    // Checking for a public modifier here is a bit of a hack to prevent extraneous imports
-    // from appearing in the generated files.
+    String sdkClassNameFq = sdkClassNameFq(av, cv);
+    // Checking for a public modifier here prevents shadowOf() methods that would not compile.
     // The version check is even more of a hack, and should be revisited as the
     // output in Robolectric_ShadowPickers.java makes little to no sense.
     if (actualType == null
         || !actualType.getModifiers().contains(Modifier.PUBLIC)
         || (maxSdk != -1 && maxSdk < MAX_SUPPORTED_ANDROID_SDK)) {
-      addShadowNotInSdk(shadowType, av, cv, shadowPickerTypeElement);
+      model.addExtraShadow(shadowType, sdkClassNameFq, shadowPickerTypeElement);
     } else {
-      modelBuilder.addShadowType(shadowType, actualType, shadowPickerTypeElement);
+      model.addShadowType(shadowType, actualType, shadowPickerTypeElement);
     }
 
-    String sdkClassNameFq = sdkClassNameFq(av, cv);
     validateShadow(sdkClassNameFq, shadowType, minSdk, maxSdk, allowInDev);
 
     return null;
-  }
-
-  private void addShadowNotInSdk(
-      TypeElement shadowType,
-      AnnotationValue valueAttr,
-      AnnotationValue classNameAttr,
-      TypeElement shadowPickerTypeElement) {
-
-    String sdkClassNameFq;
-    if (valueAttr == null) {
-      sdkClassNameFq = Helpers.getAnnotationStringValue(classNameAttr);
-    } else {
-      TypeMirror typeMirror = Helpers.getAnnotationTypeMirrorValue(valueAttr);
-      TypeElement typeElement = MoreElements.asType(types.asElement(typeMirror));
-      sdkClassNameFq = elements.getBinaryName(typeElement).toString();
-    }
-
-    // there's no such type at the current SDK level, so just use strings...
-    // getQualifiedName() uses Outer.Inner and we want Outer$Inner, so:
-    String name = getClassFQName(shadowType);
-    // SHADOW_MAP currently uses class dot syntax for keys, but SHADOW_PICKER_MAP uses
-    // FQ syntax for keys.
-    modelBuilder.addExtraShadow(sdkClassNameFq.replace('$', '.'), name);
-    if (shadowPickerTypeElement != null) {
-      modelBuilder.addExtraShadowPicker(sdkClassNameFq, shadowPickerTypeElement);
-    }
-  }
-
-  static String getClassFQName(TypeElement elem) {
-    StringBuilder name = new StringBuilder();
-    while (isClassy(elem.getEnclosingElement().getKind())) {
-      name.insert(0, "$" + elem.getSimpleName());
-      elem = (TypeElement) elem.getEnclosingElement();
-    }
-    name.insert(0, elem.getQualifiedName());
-    return name.toString();
-  }
-
-  private static boolean isClassy(ElementKind kind) {
-    return kind == ElementKind.CLASS || kind == ElementKind.INTERFACE;
   }
 
   private void validateShadow(
@@ -367,64 +316,6 @@ public class ImplementsValidator extends Validator {
         problems.recount(messager, methodElement);
       }
     }
-  }
-
-  private void captureJavadoc(TypeElement elem) {
-    List<String> imports = new ArrayList<>();
-    try {
-      List<? extends ImportTree> importLines =
-          Trees.instance(env).getPath(elem).getCompilationUnit().getImports();
-      for (ImportTree importLine : importLines) {
-        imports.add(importLine.getQualifiedIdentifier().toString());
-      }
-    } catch (IllegalArgumentException e) {
-      // Trees relies on javac APIs and is not available in all annotation processing
-      // implementations
-    }
-
-    List<TypeElement> enclosedTypes = ElementFilter.typesIn(elem.getEnclosedElements());
-    for (TypeElement enclosedType : enclosedTypes) {
-      imports.add(enclosedType.getQualifiedName().toString());
-    }
-
-    Elements elementUtils = env.getElementUtils();
-    modelBuilder.documentType(elem, elementUtils.getDocComment(elem), imports);
-
-    for (ExecutableElement memberElement : ElementFilter.methodsIn(elem.getEnclosedElements())) {
-      try {
-        Implementation implementation = memberElement.getAnnotation(Implementation.class);
-
-        DocumentedMethod documentedMethod = new DocumentedMethod(memberElement.toString());
-        for (Modifier modifier : memberElement.getModifiers()) {
-          documentedMethod.modifiers.add(modifier.toString());
-        }
-        documentedMethod.isImplementation = implementation != null;
-        if (implementation != null) {
-          documentedMethod.minSdk = sdkOrNull(implementation.minSdk());
-          documentedMethod.maxSdk = sdkOrNull(implementation.maxSdk());
-        }
-        for (VariableElement variableElement : memberElement.getParameters()) {
-          documentedMethod.params.add(variableElement.toString());
-        }
-        documentedMethod.returnType = memberElement.getReturnType().toString();
-        for (TypeMirror typeMirror : memberElement.getThrownTypes()) {
-          documentedMethod.exceptions.add(typeMirror.toString());
-        }
-        String docMd = elementUtils.getDocComment(memberElement);
-        if (docMd != null) {
-          documentedMethod.setDocumentation(docMd);
-        }
-
-        modelBuilder.documentMethod(elem, documentedMethod);
-      } catch (Exception e) {
-        throw new RuntimeException(
-            "failed to capture javadoc for " + elem + "." + memberElement, e);
-      }
-    }
-  }
-
-  private Integer sdkOrNull(int sdk) {
-    return sdk == -1 ? null : sdk;
   }
 
   private static class Problems {

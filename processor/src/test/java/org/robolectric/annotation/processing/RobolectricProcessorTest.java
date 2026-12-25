@@ -6,7 +6,6 @@ import static com.google.testing.compile.Compiler.javac;
 import static com.google.testing.compile.JavaFileObjects.forResource;
 import static com.google.testing.compile.JavaFileObjects.forSourceString;
 import static java.nio.charset.StandardCharsets.UTF_8;
-import static org.robolectric.annotation.processing.RobolectricProcessor.JSON_DOCS_DIR;
 import static org.robolectric.annotation.processing.RobolectricProcessor.PACKAGE_OPT;
 import static org.robolectric.annotation.processing.RobolectricProcessor.SHOULD_INSTRUMENT_PKG_OPT;
 import static org.robolectric.annotation.processing.Utils.DEFAULT_OPTS;
@@ -15,7 +14,6 @@ import static org.robolectric.annotation.processing.Utils.SHADOW_EXTRACTOR_SOURC
 import static org.robolectric.annotation.processing.Utils.SHADOW_PROVIDER_SOURCE;
 
 import com.google.common.collect.ImmutableMap;
-import com.google.common.io.Files;
 import com.google.testing.compile.Compilation;
 import java.io.BufferedReader;
 import java.io.IOException;
@@ -163,9 +161,7 @@ public class RobolectricProcessorTest {
     line = expected.toString();
     line = line.replace("package org.robolectric", "package my.test.pkg");
 
-    ImmutableMap<String, String> opts =
-        ImmutableMap.of(
-            PACKAGE_OPT, "my.test.pkg", JSON_DOCS_DIR, Files.createTempDir().toString());
+    ImmutableMap<String, String> opts = ImmutableMap.of(PACKAGE_OPT, "my.test.pkg");
 
     Compilation compilation =
         javac()
@@ -239,6 +235,31 @@ public class RobolectricProcessorTest {
   }
 
   @Test
+  public void resetterOfNestedHiddenClass_shouldCheckBinaryName() {
+    Compilation compilation =
+        javac()
+            .withProcessors(new RobolectricProcessor(DEFAULT_OPTS))
+            .compile(
+                SHADOW_PROVIDER_SOURCE,
+                SHADOW_CLASSTRACKER_SOURCE,
+                SHADOW_EXTRACTOR_SOURCE,
+                forSourceString(
+                    "org.robolectric.ShadowHidden",
+                    "package org.robolectric;\n"
+                        + "import org.robolectric.annotation.Implements;\n"
+                        + "import org.robolectric.annotation.Resetter;\n"
+                        + "@Implements(className = \"com.example.Outer$Hidden\")\n"
+                        + "public class ShadowHidden {\n"
+                        + "  @Resetter public static void reset() {}\n"
+                        + "}\n"));
+    assertThat(compilation).succeeded();
+    assertThat(compilation)
+        .generatedSourceFile("org.robolectric.Shadows")
+        .contentsAsUtf8String()
+        .contains("classTracker.isClassLoaded(\"com.example.Outer$Hidden\")");
+  }
+
+  @Test
   public void generatedShadowProvider_canConfigureInstrumentingPackages() {
     Map<String, String> options = new HashMap<>(DEFAULT_OPTS);
     options.put(SHOULD_INSTRUMENT_PKG_OPT, "false");
@@ -302,5 +323,35 @@ public class RobolectricProcessorTest {
         .generatedSourceFile("org.robolectric.Shadows")
         .hasSourceEquivalentTo(
             Utils.sourceResource("org/robolectric/Robolectric_ShadowPickers.java.txt"));
+  }
+
+  @Test
+  public void shouldEmitShadowPickerMap_whenOnlyHiddenClassesHavePickers() {
+    Compilation compilation =
+        javac()
+            .withProcessors(new RobolectricProcessor(DEFAULT_OPTS))
+            .compile(
+                SHADOW_PROVIDER_SOURCE,
+                SHADOW_CLASSTRACKER_SOURCE,
+                SHADOW_EXTRACTOR_SOURCE,
+                forSourceString(
+                    "org.robolectric.ShadowHidden",
+                    "package org.robolectric;\n"
+                        + "import org.robolectric.annotation.Implements;\n"
+                        + "import org.robolectric.shadow.api.ShadowPicker;\n"
+                        + "@Implements(className = \"com.example.Hidden\","
+                        + " shadowPicker = ShadowHidden.Picker.class)\n"
+                        + "public class ShadowHidden {\n"
+                        + "  public static class Picker implements ShadowPicker<ShadowHidden> {\n"
+                        + "    public Class<ShadowHidden> pickShadowClass() { return ShadowHidden.class; }\n"
+                        + "  }\n"
+                        + "}\n"));
+    assertThat(compilation).succeeded();
+    assertThat(compilation)
+        .generatedSourceFile("org.robolectric.Shadows")
+        .contentsAsUtf8String()
+        .contains(
+            "SHADOW_PICKER_MAP.put(\"com.example.Hidden\","
+                + " \"org.robolectric.ShadowHidden$Picker\");");
   }
 }

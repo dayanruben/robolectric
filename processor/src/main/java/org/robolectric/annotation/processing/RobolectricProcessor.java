@@ -1,14 +1,15 @@
 package org.robolectric.annotation.processing;
 
 import com.google.common.annotations.VisibleForTesting;
-import java.io.File;
-import java.util.ArrayList;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.io.Writer;
 import java.util.HashMap;
-import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import javax.annotation.processing.AbstractProcessor;
+import javax.annotation.processing.Filer;
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.annotation.processing.RoundEnvironment;
 import javax.annotation.processing.SupportedAnnotationTypes;
@@ -16,9 +17,8 @@ import javax.annotation.processing.SupportedOptions;
 import javax.lang.model.SourceVersion;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.TypeElement;
-import org.robolectric.annotation.processing.generator.Generator;
-import org.robolectric.annotation.processing.generator.JavadocJsonGenerator;
-import org.robolectric.annotation.processing.generator.ServiceLoaderGenerator;
+import javax.tools.FileObject;
+import javax.tools.StandardLocation;
 import org.robolectric.annotation.processing.generator.ShadowProviderGenerator;
 import org.robolectric.annotation.processing.validator.ClassNameValidator;
 import org.robolectric.annotation.processing.validator.FilterValidator;
@@ -41,8 +41,6 @@ public class RobolectricProcessor extends AbstractProcessor {
   static final String PACKAGE_OPT = "org.robolectric.annotation.processing.shadowPackage";
   static final String SHOULD_INSTRUMENT_PKG_OPT =
       "org.robolectric.annotation.processing.shouldInstrumentPackage";
-  static final String JSON_DOCS_DIR = "org.robolectric.annotation.processing.jsonDocsDir";
-  static final String JSON_DOCS_ENABLED = "org.robolectric.annotation.processing.jsonDocsEnabled";
   static final String SDK_CHECK_MODE = "org.robolectric.annotation.processing.sdkCheckMode";
   private static final String SDKS_FILE = "org.robolectric.annotation.processing.sdks";
   private static final String DISABLE_INDEVELOPMENT =
@@ -54,7 +52,7 @@ public class RobolectricProcessor extends AbstractProcessor {
 
   private static final String PRIORITY = "org.robolectric.annotation.processing.priority";
 
-  private RobolectricModel.Builder modelBuilder;
+  private RobolectricModel model;
   private String shadowPackage;
   private boolean shouldInstrumentPackages;
   private int priority;
@@ -62,10 +60,7 @@ public class RobolectricProcessor extends AbstractProcessor {
   private String sdksFile;
   private Map<String, String> options;
   private boolean generated = false;
-  private final List<Generator> generators = new ArrayList<>();
   private final Map<TypeElement, Validator> elementValidators = new HashMap<>(13);
-  private File jsonDocsDir;
-  private boolean jsonDocsEnabled;
   private boolean validateCompiledSdk;
   private boolean allowInDev;
   private String overrideSdkLocation;
@@ -97,18 +92,17 @@ public class RobolectricProcessor extends AbstractProcessor {
   public synchronized void init(ProcessingEnvironment environment) {
     super.init(environment);
     processOptions(environment.getOptions());
-    modelBuilder = new RobolectricModel.Builder(environment);
+    model = new RobolectricModel(environment);
 
     SdkStore sdkStore =
         new SdkStore(sdksFile, validateCompiledSdk, overrideSdkLocation, overrideSdkInfo);
 
-    addValidator(new ClassNameValidator(modelBuilder, environment, sdkStore));
-    addValidator(new ImplementationValidator(modelBuilder, environment));
-    addValidator(new FilterValidator(modelBuilder, environment));
-    addValidator(
-        new ImplementsValidator(modelBuilder, environment, sdkCheckMode, sdkStore, allowInDev));
-    addValidator(new RealObjectValidator(modelBuilder, environment));
-    addValidator(new ResetterValidator(modelBuilder, environment));
+    addValidator(new ClassNameValidator(model, environment, sdkStore));
+    addValidator(new ImplementationValidator(model, environment));
+    addValidator(new FilterValidator(model, environment));
+    addValidator(new ImplementsValidator(model, environment, sdkCheckMode, sdkStore, allowInDev));
+    addValidator(new RealObjectValidator(model, environment));
+    addValidator(new ResetterValidator(model, environment));
   }
 
   @Override
@@ -123,21 +117,30 @@ public class RobolectricProcessor extends AbstractProcessor {
     }
 
     if (!generated) {
-      RobolectricModel model = modelBuilder.build();
-
-      generators.add(
+      ShadowProviderGenerator generator =
           new ShadowProviderGenerator(
-              model, processingEnv, shadowPackage, shouldInstrumentPackages, priority));
-      generators.add(new ServiceLoaderGenerator(processingEnv, shadowPackage));
-      if (jsonDocsEnabled) {
-        generators.add(new JavadocJsonGenerator(model, processingEnv, jsonDocsDir));
-      }
-      for (Generator generator : generators) {
-        generator.generate();
+              model.getShadows(), shadowPackage, shouldInstrumentPackages, priority);
+      Filer filer = processingEnv.getFiler();
+      try {
+        write(
+            filer.createSourceFile(shadowPackage + '.' + ShadowProviderGenerator.GEN_CLASS),
+            generator.generate());
+        write(
+            filer.createResource(
+                StandardLocation.CLASS_OUTPUT, "", ShadowProviderGenerator.SERVICE_FILE),
+            generator.generateServiceFile());
+      } catch (IOException e) {
+        throw new UncheckedIOException("Failed to write the shadow provider", e);
       }
       generated = true;
     }
     return false;
+  }
+
+  private static void write(FileObject file, String content) throws IOException {
+    try (Writer writer = file.openWriter()) {
+      writer.write(content);
+    }
   }
 
   private void addValidator(Validator v) {
@@ -150,8 +153,6 @@ public class RobolectricProcessor extends AbstractProcessor {
       this.shadowPackage = options.get(PACKAGE_OPT);
       this.shouldInstrumentPackages =
           !"false".equalsIgnoreCase(options.get(SHOULD_INSTRUMENT_PKG_OPT));
-      this.jsonDocsDir = new File(options.getOrDefault(JSON_DOCS_DIR, "build/docs/json"));
-      this.jsonDocsEnabled = "true".equalsIgnoreCase(options.get(JSON_DOCS_ENABLED));
       this.sdkCheckMode =
           SdkCheckMode.valueOf(
               options.getOrDefault(SDK_CHECK_MODE, "WARN").toUpperCase(Locale.ROOT));

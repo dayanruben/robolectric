@@ -130,19 +130,7 @@ gradle.projectsEvaluated {
   }
 }
 
-tasks.register<Copy>("aggregateJsondocs") {
-  project.subprojects
-    .filter { it.pluginManager.hasPlugin(libs.plugins.robolectric.shadows.get().pluginId) }
-    .forEach { subproject ->
-      dependsOn(subproject.tasks.named("compileJava"))
-      from(subproject.layout.buildDirectory.dir("docs/json"))
-    }
-
-  into(layout.buildDirectory.dir("docs/json"))
-}
-
-val aggregateDocs =
-  tasks.register("aggregateDocs") { dependsOn(":aggregateJavadocs", ":aggregateJsondocs") }
+val aggregateDocs = tasks.register("aggregateDocs") { dependsOn(":aggregateJavadocs") }
 
 @Suppress("UNCHECKED_CAST") val allSdks = project.extra["allSdks"] as List<AndroidSdk>
 
@@ -252,6 +240,6 @@ val prefetchDependencies =
     } // End doLast
   } // End task registration
 
-// The following line sets the CodeQL GitHub Action to use JDK 21:
-// languageVersion = JavaLanguageVersion.of(21)
+// The following line sets the CodeQL GitHub Action to use JDK 25:
+// languageVersion = JavaLanguageVersion.of(25)
 // See https://github.com/github/codeql-action/issues/1855
